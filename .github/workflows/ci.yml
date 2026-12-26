@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ZIG_VERSION: 0.17.1
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Zig
+        run: |
+          curl -sSfL -o zig.tar.xz "https://ziglang.org/download/$ZIG_VERSION/zig-x86_64-linux-$ZIG_VERSION.tar.xz"
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig.tar.xz" | sha256sum -c -
+          tar xf zig.tar.xz
+          echo "$PWD/zig-x86_64-linux-$ZIG_VERSION" >> "$GITHUB_PATH"
+      - name: Unit, C API and protocol tests
+        run: zig build test --summary all
+      - name: First-candidate checks
+        run: zig build check
+      - name: Cross-compile Windows (x86_64, x86)
+        run: |
+          zig build -Dtarget=x86_64-windows-gnu -p out/win64
+          zig build -Dtarget=x86-windows-gnu -p out/win32
+
+  linux-frontends:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Zig and IME development files
+        run: |
+          curl -sSfL -o zig.tar.xz "https://ziglang.org/download/$ZIG_VERSION/zig-x86_64-linux-$ZIG_VERSION.tar.xz"
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig.tar.xz" | sha256sum -c -
+          tar xf zig.tar.xz
+          echo "$PWD/zig-x86_64-linux-$ZIG_VERSION" >> "$GITHUB_PATH"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libibus-1.0-dev ibus dbus fcitx5 fcitx5-modules-dev \
+            libfcitx5core-dev libfcitx5utils-dev libfcitx5config-dev extra-cmake-modules cmake g++
+      - name: Build with IBus
+        run: zig build -Doptimize=ReleaseFast -Dibus
+      - name: IBus end-to-end
+        run: dbus-run-session -- tests/ibus_e2e.sh zig-out
+      - name: Fcitx5 addon and test
+        run: |
+          cmake -S frontends/fcitx5 -B build/fcitx5 -DZWORD_PREFIX="$PWD/zig-out"
+          cmake --build build/fcitx5
+          ctest --test-dir build/fcitx5 --output-on-failure
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Zig
+        shell: pwsh
+        run: |
+          $zip = "zig-x86_64-windows-$env:ZIG_VERSION.zip"
+          Invoke-WebRequest "https://ziglang.org/download/$env:ZIG_VERSION/$zip" -OutFile zig.zip
+          $hash = (Get-FileHash zig.zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e") { throw "bad checksum $hash" }
+          Expand-Archive zig.zip -DestinationPath .
+          "$pwd\zig-x86_64-windows-$env:ZIG_VERSION" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Unit and C API tests (native Windows)
+        run: zig build test --summary all
+      - name: First-candidate checks
+        run: zig build check
+      - name: Build
+        run: zig build -Doptimize=ReleaseSafe -p out
+      - name: Named pipe test (starts zword-server)
+        shell: pwsh
+        run: |
+          .\out\bin\pipe-test.exe "$pwd\out\bin"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Register the text service
+        shell: pwsh
+        run: |
+          $env:ZWORD_TSF_LOG = "$env:RUNNER_TEMP\zword_tsf.log"
+          $p = Start-Process regsvr32.exe -ArgumentList '/s', "$pwd\out\bin\zword_tsf.dll" -Wait -PassThru
+          "regsvr32 exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
+          reg query "HKCR\CLSID\{CE146475-E3B9-42F4-9A3C-8D27CE7A57ED}\InprocServer32"
+          reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\{CE146475-E3B9-42F4-9A3C-8D27CE7A57ED}" /s
+      - name: Add the input method to the user's languages
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $list = Get-WinUserLanguageList
+          if (-not ($list.LanguageTag -contains 'zh-Hans-CN')) { $list.Add('zh-Hans-CN') }
+          $zh = $list | Where-Object LanguageTag -eq 'zh-Hans-CN'
+          $zh.InputMethodTips.Add('0804:{CE146475-E3B9-42F4-9A3C-8D27CE7A57ED}{0893996A-760C-44C3-A0FD-0239A0F3C1FF}')
+          Set-WinUserLanguageList $list -Force
+          Get-WinUserLanguageList | Format-List
+      - name: Typing test in a RichEdit control
+        shell: pwsh
+        run: |
+          $env:ZWORD_TSF_LOG = "$env:RUNNER_TEMP\zword_tsf.log"
+          .\out\bin\tsf-test.exe
+          $code = $LASTEXITCODE
+          if (Test-Path $env:ZWORD_TSF_LOG) { Get-Content $env:ZWORD_TSF_LOG -Tail 200 }
+          exit $code
+      - name: Unregister
+        if: always()
+        shell: pwsh
+        run: |
+          Start-Process regsvr32.exe -ArgumentList '/s', '/u', "$pwd\out\bin\zword_tsf.dll" -Wait
+          Stop-Process -Name zword-server -ErrorAction SilentlyContinue
+      - name: Package
+        if: always()
+        shell: pwsh
+        run: |
+          zig build -Doptimize=ReleaseSafe -Dtarget=x86-windows-gnu -p out32
+          New-Item -ItemType Directory pkg | Out-Null
+          Copy-Item out\bin\zword_tsf.dll, out\bin\zword-server.exe, out\bin\zword.dict, out\bin\install.bat, out\bin\uninstall.bat, out\bin\pipe-test.exe pkg
+          Copy-Item out32\bin\zword_tsf32.dll pkg
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zword-windows
+          path: pkg

@@ -295,6 +295,23 @@ fn addWindows(
     pipe_test.mingw_unicode_entry_point = true;
     b.installArtifact(pipe_test);
 
+    // Typing test: needs the DLL registered (see .github/workflows/ci.yml).
+    const tsf_test = b.addExecutable(.{
+        .name = "tsf-test",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    tsf_test.root_module.addCSourceFile(.{ .file = b.path("tests/tsf_test.cpp"), .flags = &.{ "-std=c++17", "-Wall", "-Wextra", "-DUNICODE", "-D_UNICODE" } });
+    tsf_test.root_module.addIncludePath(b.path("frontends/windows-tsf/tip"));
+    for ([_][]const u8{ "ole32", "uuid", "user32" }) |l| tsf_test.root_module.linkSystemLibrary(l, .{});
+    tsf_test.mingw_unicode_entry_point = true;
+    tsf_test.subsystem = .console;
+    b.installArtifact(tsf_test);
+
     b.installFile("frontends/windows-tsf/install.bat", "bin/install.bat");
     b.installFile("frontends/windows-tsf/uninstall.bat", "bin/uninstall.bat");
 }

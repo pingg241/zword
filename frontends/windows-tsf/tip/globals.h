@@ -46,4 +46,8 @@ LONG Utf16Length(const std::string &s, size_t bytes);
 // Directory of this DLL, with a trailing backslash.
 std::wstring ModuleDir();
 
+// Appends a line to the file named by the ZWORD_TSF_LOG environment
+// variable, if set. For diagnosing the text service on a real machine.
+void Log(const char *fmt, ...);
+
 }  // namespace zword

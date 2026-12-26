@@ -2,6 +2,8 @@
 #include "globals.h"
 #include "text_service.h"
 
+#include <cstdarg>
+#include <cstdio>
 #include <new>
 
 namespace zword {
@@ -32,6 +34,28 @@ std::wstring ModuleDir() {
     std::wstring dir(path, n);
     size_t slash = dir.find_last_of(L"\\/");
     return slash == std::wstring::npos ? L"" : dir.substr(0, slash + 1);
+}
+
+void Log(const char *fmt, ...) {
+    static int enabled = -1;
+    static wchar_t path[MAX_PATH];
+    if (enabled < 0) enabled = GetEnvironmentVariableW(L"ZWORD_TSF_LOG", path, MAX_PATH) > 0 ? 1 : 0;
+    if (!enabled) return;
+    char line[1024];
+    int n = std::snprintf(line, sizeof(line), "[%lu:%lu] ", GetCurrentProcessId(), GetCurrentThreadId());
+    va_list ap;
+    va_start(ap, fmt);
+    int m = std::vsnprintf(line + n, sizeof(line) - n - 2, fmt, ap);
+    va_end(ap);
+    if (m < 0) m = 0;
+    size_t len = static_cast<size_t>(n) + (static_cast<size_t>(m) < sizeof(line) - n - 2 ? m : sizeof(line) - n - 3);
+    line[len++] = '\n';
+    HANDLE h = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD written;
+    WriteFile(h, line, static_cast<DWORD>(len), &written, nullptr);
+    CloseHandle(h);
 }
 
 namespace {
@@ -165,6 +189,7 @@ extern "C" HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **
     if (!ppv) return E_INVALIDARG;
     *ppv = nullptr;
     if (clsid != kClsid) return CLASS_E_CLASSNOTAVAILABLE;
+    Log("DllGetClassObject");
     return g_factory.QueryInterface(riid, ppv);
 }
 
@@ -173,6 +198,7 @@ extern "C" HRESULT WINAPI DllCanUnloadNow() { return g_refs > 0 ? S_FALSE : S_OK
 extern "C" HRESULT WINAPI DllRegisterServer() {
     HRESULT hr = RegisterCom();
     if (SUCCEEDED(hr)) hr = RegisterProfile();
+    Log("DllRegisterServer hr=0x%08lx", static_cast<unsigned long>(hr));
     if (FAILED(hr)) {
         UnregisterProfile();
         UnregisterCom();

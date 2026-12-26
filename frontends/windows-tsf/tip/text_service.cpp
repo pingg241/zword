@@ -155,6 +155,7 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr *threadMgr, TfClientId clientId)
 }
 
 STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientId, DWORD) {
+    Log("ActivateEx client=%lu", static_cast<unsigned long>(clientId));
     threadMgr_ = threadMgr;
     threadMgr_->AddRef();
     clientId_ = clientId;
@@ -171,11 +172,13 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr *threadMgr, TfClientId clientI
     }
     candidates_ = std::make_unique<CandidateWindow>([this](size_t i) { OnCandidateClicked(i); },
                                                     [this](int d) { OnPageClicked(d); });
-    EnsureConnected();
+    bool connected = EnsureConnected();
+    Log("ActivateEx keysink=%d server=%d", keySinkAdvised_ ? 1 : 0, connected ? 1 : 0);
     return S_OK;
 }
 
 STDMETHODIMP TextService::Deactivate() {
+    Log("Deactivate");
     if (composition_) {
         composition_->Release();
         composition_ = nullptr;
@@ -233,7 +236,12 @@ bool TextService::Process(WPARAM wp, LPARAM lp, bool up, bool test, State &st) {
     if (!MapKey(wp, lp, up, key, mods)) return false;
     // Only Shift releases matter (a Shift tap switches modes).
     if (up && key != ZWORD_KEY_SHIFT_L && key != ZWORD_KEY_SHIFT_R) return false;
-    if (!EnsureConnected() || !client_.key(key, mods, st)) return false;
+    if (!EnsureConnected() || !client_.key(key, mods, st)) {
+        Log("key 0x%x: server unavailable", key);
+        return false;
+    }
+    Log("key 0x%x mods 0x%x test=%d -> handled=%d composing=%d commit=%zu preedit=%zu", key, mods, test ? 1 : 0,
+        st.handled ? 1 : 0, st.composing ? 1 : 0, st.commit.size(), st.preedit.size());
     if (test) {
         testPending_ = true;
         testKey_ = wp;
@@ -278,7 +286,9 @@ void TextService::Apply(ITfContext *ctx, const State &st, bool sync) {
     }
     auto *session = new EditSession(this, ctx, st);
     HRESULT hr = S_OK;
-    ctx->RequestEditSession(clientId_, session, (sync ? TF_ES_SYNC : TF_ES_ASYNCDONTCARE) | TF_ES_READWRITE, &hr);
+    HRESULT req = ctx->RequestEditSession(clientId_, session, (sync ? TF_ES_SYNC : TF_ES_ASYNCDONTCARE) | TF_ES_READWRITE, &hr);
+    Log("RequestEditSession sync=%d -> 0x%08lx/0x%08lx", sync ? 1 : 0, static_cast<unsigned long>(req),
+        static_cast<unsigned long>(hr));
     session->Release();
 }
 
