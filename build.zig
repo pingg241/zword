@@ -104,6 +104,10 @@ pub fn build(b: *std.Build) void {
     gen_dict.addFileArg(b.path("data/zword.dict.txt.xz"));
     const install_dict = b.addInstallFileWithDir(dict_file, .{ .custom = "share/zword" }, "zword.dict");
     b.getInstallStep().dependOn(&install_dict.step);
+    if (os == .windows) {
+        // Windows packages keep everything in one folder (see install.bat).
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(dict_file, .bin, "zword.dict").step);
+    }
     const dict_step = b.step("dict", "Compile the dictionary");
     dict_step.dependOn(&install_dict.step);
 
@@ -153,6 +157,38 @@ pub fn build(b: *std.Build) void {
     run_capi.addFileArg(dict_file);
     run_capi.expectExitCode(0);
     test_step.dependOn(&run_capi.step);
+
+    // -- Engine server (the Windows text service talks to it) ----------------------
+    const server = b.addExecutable(.{
+        .name = "zword-server",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("frontends/windows-tsf/server/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = os != .windows,
+            .imports = &.{.{ .name = "zword", .module = core }},
+        }),
+    });
+    if (os == .windows) server.subsystem = .windows;
+    b.installArtifact(server);
+
+    if (os == .linux) {
+        const proto = b.addExecutable(.{
+            .name = "protocol-test",
+            .root_module = b.createModule(.{
+                .target = target,
+                .optimize = optimize,
+                .link_libcpp = true,
+            }),
+        });
+        proto.root_module.addCSourceFile(.{ .file = b.path("tests/protocol_test.cpp"), .flags = &.{ "-std=c++17", "-Wall", "-Wextra", "-Werror" } });
+        proto.root_module.addIncludePath(b.path("frontends/windows-tsf/tip"));
+        const run_proto = b.addRunArtifact(proto);
+        run_proto.addArtifactArg(server);
+        run_proto.addFileArg(dict_file);
+        run_proto.expectExitCode(0);
+        test_step.dependOn(&run_proto.step);
+    }
 
     // -- Frontends ---------------------------------------------------------------
     if (build_ibus and os == .linux) {
@@ -216,9 +252,49 @@ fn addWindows(
     core: *std.Build.Module,
     lib_static: *std.Build.Step.Compile,
 ) void {
-    _ = b;
-    _ = target;
-    _ = optimize;
     _ = core;
     _ = lib_static;
+    // The TSF text service. It does not link the engine: it talks to
+    // zword-server over a named pipe (frontends/windows-tsf/PROTOCOL.md).
+    const tip = b.addLibrary(.{
+        // 32-bit applications need a 32-bit DLL; install.bat registers both.
+        .name = if (target.result.cpu.arch == .x86) "zword_tsf32" else "zword_tsf",
+        .linkage = .dynamic,
+        .win32_module_definition = b.path("frontends/windows-tsf/tip/zword_tsf.def"),
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    tip.root_module.addCSourceFiles(.{
+        .root = b.path("frontends/windows-tsf/tip"),
+        .files = &.{ "dllmain.cpp", "text_service.cpp", "candidate_window.cpp" },
+        .flags = &.{ "-std=c++17", "-Wall", "-Wextra", "-fno-exceptions", "-DUNICODE", "-D_UNICODE" },
+    });
+    tip.root_module.addIncludePath(b.path("include"));
+    for ([_][]const u8{ "ole32", "oleaut32", "uuid", "advapi32", "user32", "gdi32" }) |l|
+        tip.root_module.linkSystemLibrary(l, .{});
+    b.installArtifact(tip);
+
+    // Pipe test: starts zword-server through the same client code the DLL
+    // uses. Runs on Windows or under Wine.
+    const pipe_test = b.addExecutable(.{
+        .name = "pipe-test",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .link_libcpp = true,
+        }),
+    });
+    pipe_test.root_module.addCSourceFile(.{ .file = b.path("tests/pipe_test.cpp"), .flags = &.{ "-std=c++17", "-Wall", "-Wextra", "-DUNICODE", "-D_UNICODE" } });
+    pipe_test.root_module.addIncludePath(b.path("frontends/windows-tsf/tip"));
+    pipe_test.root_module.linkSystemLibrary("advapi32", .{});
+    pipe_test.mingw_unicode_entry_point = true;
+    b.installArtifact(pipe_test);
+
+    b.installFile("frontends/windows-tsf/install.bat", "bin/install.bat");
+    b.installFile("frontends/windows-tsf/uninstall.bat", "bin/uninstall.bat");
 }

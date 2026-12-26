@@ -30,7 +30,9 @@ install(FILES zword.conf DESTINATION "${FCITX_INSTALL_PKGDATADIR}/inputmethod")
 
 option(ENABLE_TEST "Build the test against fcitx5's test frontend" ON)
 if (ENABLE_TEST)
-    find_package(Fcitx5Module REQUIRED COMPONENTS TestFrontend)
+    find_package(Fcitx5Module QUIET COMPONENTS TestFrontend)
+endif()
+if (ENABLE_TEST AND TARGET Fcitx5::Module::TestFrontend)
     enable_testing()
     # fcitx5's own addons (testfrontend & co.) live next to libFcitx5Core.
     get_target_property(_fcitx_core_lib Fcitx5::Core LOCATION)

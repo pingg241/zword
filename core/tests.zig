@@ -272,11 +272,11 @@ test "long and odd input does not break" {
 
 fn fuzzKeys(f: *Fixture, smith: *std.testing.Smith) anyerror!void {
     const keys = [_]u32{
-        'a',           'n',        'i',           'h',       'o',        'z',
-        'g',           'u',        'x',           'e',       'm',        'v',
-        '\'',          ' ',        '1',           '2',       '3',        '-',
-        '=',           ',',        '.',           Key.backspace, Key.escape, Key.@"return",
-        Key.up,        Key.down,   Key.page_down, Key.shift_l,
+        'a',    'n',      'i',           'h',           'o',        'z',
+        'g',    'u',      'x',           'e',           'm',        'v',
+        '\'',   ' ',      '1',           '2',           '3',        '-',
+        '=',    ',',      '.',           Key.backspace, Key.escape, Key.@"return",
+        Key.up, Key.down, Key.page_down, Key.shift_l,
     };
     f.s.reset();
     var n: usize = 0;
