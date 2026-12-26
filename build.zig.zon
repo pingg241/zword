@@ -1,0 +1,17 @@
+.{
+    .name = .zword,
+    .fingerprint = 0x97f5a57e4680e839,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "core",
+        "include",
+        "tools",
+        "data",
+        "frontends",
+        "tests",
+    },
+}

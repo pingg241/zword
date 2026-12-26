@@ -1,0 +1,5 @@
+zig-out/
+.zig-cache/
+tools/dictgen/target/
+build/
+*.user.txt

@@ -1,0 +1,11 @@
+[package]
+name = "dictgen"
+version = "0.1.0"
+edition = "2021"
+description = "Offline tool: merges open-source pinyin data into zword's source dictionary"
+publish = false
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
