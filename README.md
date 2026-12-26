@@ -91,7 +91,7 @@ fcitx5 -r       # 然后在 Fcitx5 配置里添加“字词拼音”
 
 ### Windows：TSF
 
-在 Linux 或 Windows 上都可以交叉编译：
+CI 每次推送都会生成可以直接安装的包（Actions 页面里的 `zword-windows` 附件）。也可以自己在 Linux 或 Windows 上编译：
 
 ```sh
 zig build -Doptimize=ReleaseSafe -Dtarget=x86_64-windows-gnu -p out/win64
@@ -117,13 +117,15 @@ zig build -Doptimize=ReleaseSafe -Dtarget=x86-windows-gnu -p out/win32   # 32 �
 | Fcitx5 | `frontends/fcitx5/test.cpp`：把插件加载进真正的 fcitx5 Instance，用 fcitx5 自带的测试前端打字，核对上屏 | 通过（fcitx5 5.1.7） |
 | IBus | `tests/ibus_e2e.sh`：起一个私有的 ibus-daemon，用 libibus 建输入上下文、切到 zword、发键，核对上屏 | 通过（ibus 1.5.29） |
 | 服务端协议 | `tests/protocol_test.cpp`：用 TSF DLL 里同一份客户端代码，经 Unix 套接字驱动 zword-server | 通过 |
-| Windows | x86_64 和 x86 交叉编译通过，DLL 导出了 4 个 COM 函数 | **没有在真正的 Windows 上跑过**（见下） |
+| Windows 核心 | GitHub Actions 的 Windows 机器上原生跑 `zig build test` 和 `zig build check` | 通过 |
+| Windows 管道 | `pipe-test.exe`：自动拉起 `zword-server.exe`，两个客户端走命名管道 | 通过 |
+| Windows TSF | `regsvr32` 注册 DLL，`tsf-test.exe` 建一个 RichEdit 窗口、切到 Zword 拼音，用 `SendInput` 真实按键打 `nihao␣`、`zhongguo1`、整句，核对控件里的文字 | 通过（64 位和 32 位） |
 
 ## 还没做 / 已知限制
 
-- **Windows 部分只验证到编译**。TSF DLL、命名管道、`install.bat` 都需要在真机上试一遍；
-  `pipe-test.exe` 是为此准备的：把它和 `zword-server.exe`、`zword.dict` 放在一起，运行
-  `pipe-test.exe <那个文件夹>`，会自动拉起服务端并测管道通信。
+- Windows 上的自动测试只覆盖 RichEdit 控件（CI 每次推送都会跑，见 `.github/workflows/ci.yml`）。
+  浏览器、Office、商店应用、全屏游戏等还需要人在真机上试；遇到问题可以设置环境变量
+  `ZWORD_TSF_LOG=C:\某个路径\zword_tsf.log`，输入法会把按键和编辑过程写进这个文件。
 - TSF 还没有：语言栏 / 托盘的中英文状态按钮、组字区的显示属性（下划线靠应用默认样式）、`ITfUIElement`（全屏游戏里的候选窗）。
 - 二元语法：引擎和 `dictc --bigrams` 已经支持，但仓库里没有附带语料统计，现在整句只靠词频加用户自己的词对。要更准的整句需要一份许可合适的语料来统计词对。
 - 没有配置界面：每页候选数、模糊音、双拼都还没做（页大小在 C 接口里能设）。

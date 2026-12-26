@@ -119,6 +119,19 @@ jobs:
           New-Item -ItemType Directory pkg | Out-Null
           Copy-Item out\bin\zword_tsf.dll, out\bin\zword-server.exe, out\bin\zword.dict, out\bin\install.bat, out\bin\uninstall.bat, out\bin\pipe-test.exe pkg
           Copy-Item out32\bin\zword_tsf32.dll pkg
+      - name: 32-bit text service in a 32-bit application
+        shell: pwsh
+        run: |
+          $env:ZWORD_TSF_LOG = "$env:RUNNER_TEMP\zword_tsf32.log"
+          $p = Start-Process "$env:SystemRoot\SysWOW64\regsvr32.exe" -ArgumentList '/s', "$pwd\out32\bin\zword_tsf32.dll" -Wait -PassThru
+          "regsvr32 (32-bit) exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
+          .\out32\bin\tsf-test.exe
+          $code = $LASTEXITCODE
+          if (Test-Path $env:ZWORD_TSF_LOG) { Get-Content $env:ZWORD_TSF_LOG -Tail 20 }
+          Start-Process "$env:SystemRoot\SysWOW64\regsvr32.exe" -ArgumentList '/s', '/u', "$pwd\out32\bin\zword_tsf32.dll" -Wait
+          Stop-Process -Name zword-server -ErrorAction SilentlyContinue
+          exit $code
       - uses: actions/upload-artifact@v4
         if: always()
         with:
