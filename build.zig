@@ -5,7 +5,7 @@
 //!   zig build test                 unit and C API tests
 //!   zig build check                first-candidate checks on the real dictionary
 //!   zig build repl                 interactive engine shell
-//!   zig build -Dibus               also the IBus engine (Linux)
+//!   zig build -Dibus               also the IBus engine (Linux); see -Dsysprefix
 //!   zig build -Dtarget=x86_64-windows-gnu
 //!                                  zword-server.exe and zword_tsf.dll (Windows)
 //!
@@ -19,6 +19,9 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const os = target.result.os.tag;
     const build_ibus = b.option(bool, "ibus", "Build the IBus engine (needs ibus-1.0 development files)") orelse false;
+    // Paths baked into the frontends. Install with a matching `-p`, e.g.
+    // `zig build -Dibus -Dsysprefix=/usr -p /usr` (or a DESTDIR staging dir).
+    const sysprefix = b.option([]const u8, "sysprefix", "Prefix the files will finally live under (default /usr)") orelse "/usr";
 
     // -- Core ------------------------------------------------------------------
     const core = b.addModule("zword", .{
@@ -153,6 +156,8 @@ pub fn build(b: *std.Build) void {
 
     // -- Frontends ---------------------------------------------------------------
     if (build_ibus and os == .linux) {
+        const dict_install_path = b.fmt("{s}/share/zword/zword.dict", .{sysprefix});
+        const libexec = b.fmt("{s}/libexec", .{sysprefix});
         const ibus = b.addExecutable(.{
             .name = "ibus-engine-zword",
             .root_module = b.createModule(.{
@@ -161,13 +166,44 @@ pub fn build(b: *std.Build) void {
                 .link_libc = true,
             }),
         });
-        ibus.root_module.addCSourceFile(.{ .file = b.path("frontends/ibus/engine.c"), .flags = &.{ "-std=gnu11", "-Wall", "-Wextra" } });
+        ibus.root_module.addCSourceFile(.{ .file = b.path("frontends/ibus/engine.c"), .flags = &.{
+            "-std=gnu11",
+            "-Wall",
+            "-Wextra",
+            b.fmt("-DZWORD_DICT_PATH=\"{s}\"", .{dict_install_path}),
+            b.fmt("-DZWORD_LIBEXECDIR=\"{s}\"", .{libexec}),
+        } });
         ibus.root_module.addIncludePath(b.path("include"));
         ibus.root_module.linkLibrary(lib_static);
         ibus.root_module.linkSystemLibrary("ibus-1.0", .{});
-        b.installArtifact(ibus);
-        const xml = b.addRunArtifact(ibus);
-        _ = xml;
+        b.getInstallStep().dependOn(&b.addInstallArtifact(ibus, .{ .dest_dir = .{ .override = .{ .custom = "libexec" } } }).step);
+
+        const xml = b.addWriteFiles().add("zword.xml", b.fmt(
+            \\<?xml version="1.0" encoding="utf-8"?>
+            \\<component>
+            \\  <name>org.freedesktop.IBus.Zword</name>
+            \\  <description>zword pinyin input method</description>
+            \\  <exec>{s}/ibus-engine-zword --ibus</exec>
+            \\  <version>0.1.0</version>
+            \\  <license>MIT</license>
+            \\  <homepage>https://github.com/pingg241/zword</homepage>
+            \\  <textdomain>zword</textdomain>
+            \\  <engines>
+            \\    <engine>
+            \\      <name>zword</name>
+            \\      <language>zh_CN</language>
+            \\      <license>MIT</license>
+            \\      <longname>Zword 拼音</longname>
+            \\      <description>zword pinyin input method</description>
+            \\      <layout>us</layout>
+            \\      <symbol>字</symbol>
+            \\      <rank>50</rank>
+            \\    </engine>
+            \\  </engines>
+            \\</component>
+            \\
+        , .{libexec}));
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(xml, .{ .custom = "share/ibus/component" }, "zword.xml").step);
     }
 
     if (os == .windows) addWindows(b, target, optimize, core, lib_static);
